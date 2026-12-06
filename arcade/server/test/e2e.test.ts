@@ -157,4 +157,67 @@ describe('over real sockets', () => {
     await until(() => a.room!.phase === 'Lobby');
     expect(a.room!.players.map((p) => p.name)).toEqual(['Fay', 'Gus']);
   }, 30_000);
+
+  it('hosts a Spellbound co-op room with loadouts and low-latency relay frames', async () => {
+    const [host, guest] = [await connect('sb-host'), await connect('sb-guest')];
+    const receivedByGuest: any[] = [];
+    const receivedByHost: any[] = [];
+    guest.on('relay:msg', (m) => receivedByGuest.push(m));
+    host.on('relay:msg', (m) => receivedByHost.push(m));
+
+    const { roomCode } = await call(host, 'room:enter', { name: 'Vesper', gameType: 'spellbound' });
+    await call(guest, 'room:enter', { name: 'Ember', gameType: 'spellbound', code: roomCode });
+    await until(() => host.room?.players.length === 2 && guest.room?.players.length === 2);
+
+    // Lobby relay works before game:start so peers can see wizard picks
+    guest.emit('relay:send', { channel: 'lobby', data: { wizardId: 'ember', ready: true } });
+    await until(() => receivedByHost.some((m) => m.channel === 'lobby' && m.data?.wizardId === 'ember'));
+    expect(receivedByHost[0]).toMatchObject({ fromName: 'Ember', isHost: false, channel: 'lobby' });
+
+    // Host starts with shared seed + loadouts
+    expect(await call(host, 'game:start', {
+      settings: {
+        seed: 4242,
+        yard: 'old',
+        difficulty: 'normal',
+        loadouts: { Vesper: { wizardId: 'vesper' }, Ember: { wizardId: 'ember' } },
+      },
+    })).toEqual({ ok: true });
+    await until(() => host.game?.seed === 4242 && guest.game?.seed === 4242);
+    expect(guest.game.seats.map((s: any) => [s.name, s.wizardId])).toEqual([['Vesper', 'vesper'], ['Ember', 'ember']]);
+
+    // Volatile snapshot from host reaches guest (not echoed back to host)
+    host.emit('relay:send', { channel: 'snap', data: { t: 1.5, w: 1 }, volatile: true });
+    await until(() => receivedByGuest.some((m) => m.channel === 'snap' && m.data?.t === 1.5));
+    expect(receivedByGuest[0]).toMatchObject({ fromName: 'Vesper', isHost: true });
+    expect(receivedByHost.some((m) => m.channel === 'snap')).toBe(false);
+
+    // Targeted input from guest reaches host
+    guest.emit('relay:send', { to: 'Vesper', channel: 'input', data: { mx: 1, my: 0 }, volatile: true });
+    await until(() => receivedByHost.some((m) => m.channel === 'input' && m.data?.mx === 1));
+
+    // Only host can end the run
+    expect(await call(guest, 'game:action', { action: 'EndRun', payload: { won: true, wave: 5, kills: 40, level: 4, gold: 200 } })).toMatchObject({ ok: false });
+    expect(await call(host, 'game:action', { action: 'EndRun', payload: { won: true, wave: 5, kills: 40, level: 4, gold: 200 } })).toEqual({ ok: true });
+    await until(() => guest.game?.phase === 'GameOver' && guest.game?.result?.won === true);
+  });
+
+  it('allows Spellbound players to drop in and drop out mid-run', async () => {
+    const [host, late] = [await connect('sb-mid-host'), await connect('sb-mid-late')];
+    const { roomCode } = await call(host, 'room:enter', { name: 'SoloHost', gameType: 'spellbound' });
+    expect(await call(host, 'game:start', { settings: { seed: 777, yard: 'old', difficulty: 'normal' } })).toEqual({ ok: true });
+    await until(() => host.game?.phase === 'Playing' && host.game?.seats?.length === 1);
+
+    // Latecomer joins while the run is already Playing with their chosen wizard right inside room:enter
+    expect(await call(late, 'room:enter', { name: 'DropIn', gameType: 'spellbound', code: roomCode, loadout: { wizardId: 'frost' } })).toMatchObject({ ok: true, created: false });
+    await until(() => late.game?.phase === 'Playing' && late.game?.seed === 777 && host.game?.seats?.length === 2);
+    expect(host.game?.seats?.find((s: any) => s.name === 'DropIn')?.wizardId).toBe('frost');
+    expect(late.game?.seats?.find((s: any) => s.name === 'DropIn')?.wizardId).toBe('frost');
+    expect(await call(late, 'game:action', { action: 'SetLoadout', payload: { wizardId: 'ember' } })).toEqual({ ok: true });
+    await until(() => host.game?.seats?.find((s: any) => s.name === 'DropIn')?.wizardId === 'ember');
+
+    // Latecomer drops out cleanly while Host keeps playing
+    expect(await call(late, 'room:leave')).toEqual({ ok: true });
+    await until(() => host.game?.seats?.length === 1 && host.room?.phase === 'Playing');
+  });
 });

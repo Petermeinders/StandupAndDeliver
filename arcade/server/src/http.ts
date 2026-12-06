@@ -2,6 +2,7 @@ import express, { type Express } from 'express';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { RoomManager } from './rooms.js';
+import { isAllowedOrigin } from './sockets.js';
 import { activePlayers, saveFeedback } from './store.js';
 
 const MAX_FEEDBACK_PER_HOUR = 5;
@@ -10,6 +11,17 @@ const feedbackLog = new Map<string, number[]>();
 export function createApp(rooms: RoomManager, clientDir: string): Express {
   const app = express();
   app.set('trust proxy', true);
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && isAllowedOrigin(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') { res.sendStatus(204); return; }
+    next();
+  });
   app.use(express.json({ limit: '16kb' }));
 
   app.get('/health', (_req, res) => {

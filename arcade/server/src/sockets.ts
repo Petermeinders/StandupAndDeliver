@@ -6,12 +6,25 @@ import type { RoomManager, Transport } from './rooms.js';
 
 export type ArcadeServer = Server<ClientToServerEvents, ServerToClientEvents>;
 
+const ALLOWED_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|[a-z0-9-]+\.(local|ts\.net))(:\d+)?$|^https:\/\/([a-z0-9-]+\.)*firesidearcade\.com$|^https:\/\/[a-z0-9-]+\.pages\.dev$/i;
+
+export function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  if (ALLOWED_ORIGIN_RE.test(origin)) return true;
+  const extra = (process.env.CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  return extra.includes(origin);
+}
+
 export function createSocketServer(http: HttpServer): { io: ArcadeServer; transport: Transport } {
   const io: ArcadeServer = new Server(http, {
     // Phones lock their screens mid-game; be patient before declaring them gone.
     pingInterval: 10_000,
     pingTimeout: 15_000,
     maxHttpBufferSize: 64 * 1024,
+    cors: {
+      origin: (origin, cb) => cb(null, isAllowedOrigin(origin)),
+      credentials: true,
+    },
   });
   const transport: Transport = {
     toRoom(code, event, payload, exceptSocketId) {
@@ -56,6 +69,7 @@ export function attachHandlers(io: ArcadeServer, rooms: RoomManager): void {
     socket.on('game:start', (req, ack) => safe(() => rooms.start(socket.id, req?.settings), ack));
     socket.on('game:action', (req, ack) => safe(() => rooms.action(socket.id, String(req?.action ?? ''), req?.payload), ack));
     socket.on('game:sitOut', (ack) => safe(() => rooms.sitOut(socket.id), ack));
+    socket.on('relay:send', (req) => rooms.relay(socket.id, req));
     socket.on('disconnect', () => rooms.disconnect(socket.id));
   });
 }

@@ -104,7 +104,7 @@ export class RoomManager {
   enter(
     socketId: string,
     playerId: string,
-    req: { name: string; gameType: GameId; code?: string; funName?: boolean },
+    req: { name: string; gameType: GameId; code?: string; funName?: boolean; loadout?: Record<string, unknown> },
   ): Result<{ roomCode: string; created: boolean }> {
     const name = (req.name ?? '').trim().slice(0, MAX_NAME);
     if (!name) return fail('Enter your name first.');
@@ -129,6 +129,7 @@ export class RoomManager {
       if (existing.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) return fail('That name is already taken in this room.');
 
       const player = this.newPlayer(playerId, name, socketId, false);
+      if (req.loadout && typeof req.loadout === 'object') player.joinLoadout = req.loadout;
       existing.players.push(player);
       this.seat(existing, player, socketId);
       this.logEvent('PlayerJoined', existing.gameType, code, name, existing.players.length);
@@ -374,6 +375,29 @@ export class RoomManager {
     } catch (err) {
       console.error(`[${s.room.code}] action ${action} failed`, err);
       return fail('Something went wrong with that move.');
+    }
+  }
+
+  /** Low-latency host↔guest relay for external real-time games (no ack round-trip). */
+  relay(socketId: string, msg: { to?: string; channel: string; data: unknown; volatile?: boolean }): void {
+    const s = this.seated(socketId);
+    if (!s || !msg || typeof msg.channel !== 'string' || !msg.channel.trim()) return;
+    const { room, player } = s;
+    room.lastActivity = Date.now();
+    const channel = msg.channel.trim().slice(0, 32);
+    const out = { from: player.id, fromName: player.name, isHost: player.isHost, channel, data: msg.data };
+    const volatile = !!msg.volatile;
+    if (msg.to) {
+      const target = room.players.find((p) => p.isConnected && p.socketId && (p.id === msg.to || p.name === msg.to));
+      if (target && target !== player && target.socketId) {
+        this.transport.toSocket(target.socketId, 'relay:msg', out, volatile);
+      }
+      return;
+    }
+    for (const other of room.players) {
+      if (other !== player && other.isConnected && other.socketId) {
+        this.transport.toSocket(other.socketId, 'relay:msg', out, volatile);
+      }
     }
   }
 

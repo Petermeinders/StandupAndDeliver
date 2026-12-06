@@ -11,6 +11,8 @@ export interface Player {
   score: number;
   preferredRole: string | null;
   away: boolean;
+  /** Optional game-specific loadout supplied when entering a room (e.g. Spellbound mid-run wizard pick). */
+  joinLoadout?: Record<string, unknown> | null;
 }
 
 export interface Room {
