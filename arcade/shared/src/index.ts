@@ -2,9 +2,9 @@
 
 export type GamePhase = 'Lobby' | 'Playing' | 'GameOver';
 
-export type GameId = 'standup' | 'oneo' | 'cursed-vault' | 'last-stand' | 'defend-fortress';
+export type GameId = 'standup' | 'oneo' | 'cursed-vault' | 'last-stand' | 'defend-fortress' | 'spellbound';
 
-export const GAME_IDS: GameId[] = ['standup', 'oneo', 'cursed-vault', 'last-stand', 'defend-fortress'];
+export const GAME_IDS: GameId[] = ['standup', 'oneo', 'cursed-vault', 'last-stand', 'defend-fortress', 'spellbound'];
 
 export interface PlayerView {
   name: string;
@@ -41,7 +41,7 @@ type Ack<T = unknown> = (result: Result<T>) => void;
 export interface ClientToServerEvents {
   /** Create a room, or join one if `code` names an existing room. */
   'room:enter': (
-    req: { name: string; gameType: GameId; code?: string; funName?: boolean },
+    req: { name: string; gameType: GameId; code?: string; funName?: boolean; loadout?: Record<string, unknown> },
     ack: Ack<{ roomCode: string; created: boolean }>,
   ) => void;
   /** Re-attach this device to a room it was already in. */
@@ -56,6 +56,8 @@ export interface ClientToServerEvents {
   'game:action': (req: { action: string; payload?: unknown }, ack: Ack) => void;
   /** Sit out the current game without leaving the room. */
   'game:sitOut': (ack: Ack) => void;
+  /** Low-latency host↔guest relay for external real-time games (e.g. Spellbound). No ack overhead. */
+  'relay:send': (msg: { to?: string; channel: string; data: unknown; volatile?: boolean }) => void;
 }
 
 export interface ServerToClientEvents {
@@ -66,6 +68,7 @@ export interface ServerToClientEvents {
   'vote:count': (msg: { submitted: number; total: number }) => void;
   reaction: (msg: { name: string; emoji: string }) => void;
   transcript: (text: string) => void;
+  'relay:msg': (msg: { from: string; fromName: string; isHost: boolean; channel: string; data: unknown }) => void;
 }
 
 // ── Standup & Deliver ───────────────────────────────────────────────────────
@@ -325,3 +328,28 @@ export const FORTRESS_UPGRADES: FortressUpgrade[] = [
 
 export const fortressUpgradeCost = (id: string, currentTier: number): number =>
   Math.ceil((FORTRESS_UPGRADES.find((u) => u.id === id)?.baseCost ?? 100) * (1 + 0.5 * currentTier));
+
+// ── Spellbound Academy Survival (External Co-op Relay) ─────────────────────
+
+export interface SpellboundSeat {
+  id: string;
+  name: string;
+  seatIndex: number;
+  isHost: boolean;
+  isConnected: boolean;
+  wizardId: string;
+  starterId: string | null;
+  secondary: string | null;
+  ready: boolean;
+}
+
+export interface SpellboundState {
+  phase: 'Lobby' | 'Playing' | 'GameOver';
+  mode: 'wave';
+  seed: number;
+  yard: string;
+  difficulty: string;
+  hostId: string;
+  seats: SpellboundSeat[];
+  result: { won: boolean; wave: number; kills: number; level: number; gold: number } | null;
+}
