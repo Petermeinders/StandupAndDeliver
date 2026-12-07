@@ -340,6 +340,9 @@ export interface SpellboundSeat {
   wizardId: string;
   starterId: string | null;
   secondary: string | null;
+  perks?: string[];
+  rings?: unknown[];
+  tracks?: string[];
   ready: boolean;
 }
 
@@ -349,6 +352,7 @@ export interface SpellboundState {
   seed: number;
   yard: string;
   difficulty: string;
+  wave: number;
   hostId: string;
   seats: SpellboundSeat[];
   result: { won: boolean; wave: number; kills: number; level: number; gold: number } | null;

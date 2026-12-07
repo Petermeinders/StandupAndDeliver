@@ -8,6 +8,19 @@ const cleanId = (v: unknown, fallback: string, max = 32): string => {
   return s || fallback;
 };
 
+const cleanStringList = (v: unknown, maxLen = 16): string[] => {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const item of v.slice(0, maxLen)) {
+    const clean = cleanId(item, '', 36);
+    if (clean) out.push(clean);
+  }
+  return out;
+};
+
+const cleanRings = (v: unknown, maxLen = 6): unknown[] =>
+  Array.isArray(v) ? v.slice(0, maxLen).filter((r) => r && typeof r === 'object') : [];
+
 /**
  * Lightweight host-authoritative session manager for Spellbound Academy Survival.
  * Keeps lobby loadouts, run seed/settings, and disconnect state on the Arcade server;
@@ -18,23 +31,35 @@ function createSpellbound(ctx: GameContext, settings: Record<string, unknown>): 
   const seed = Number.isSafeInteger(settings.seed) ? (Number(settings.seed) >>> 0) : Math.floor(ctx.rng() * 0xffffffff);
   const yard = cleanId(settings.yard, 'old');
   const difficulty = cleanId(settings.difficulty, 'normal');
+  let wave = Math.max(1, Math.min(999, Math.floor(Number(settings.wave) || 1)));
   let phase: SpellboundState['phase'] = 'Playing';
   let result: SpellboundState['result'] = null;
 
-  const loadouts = new Map<string, { wizardId: string; starterId: string | null; secondary: string | null; ready: boolean }>();
+  const loadouts = new Map<string, {
+    wizardId: string;
+    starterId: string | null;
+    secondary: string | null;
+    perks: string[];
+    rings: unknown[];
+    tracks: string[];
+    ready: boolean;
+  }>();
   const rawLoadouts = (settings.loadouts && typeof settings.loadouts === 'object' ? settings.loadouts : {}) as Record<string, Record<string, unknown>>;
 
   const ensureSeat = (p: Player) => {
     let l = loadouts.get(p.id);
     if (!l) {
-      const init = (p.joinLoadout && typeof p.joinLoadout === 'object' ? p.joinLoadout : null)
-        ?? rawLoadouts[p.id]
+      const init = rawLoadouts[p.id]
         ?? rawLoadouts[p.name]
+        ?? (p.joinLoadout && typeof p.joinLoadout === 'object' ? p.joinLoadout : null)
         ?? {};
       l = {
         wizardId: cleanId(init.wizardId, 'vesper'),
         starterId: typeof init.starterId === 'string' ? cleanId(init.starterId, '') || null : null,
         secondary: typeof init.secondary === 'string' ? cleanId(init.secondary, '') || null : null,
+        perks: cleanStringList(init.perks),
+        rings: cleanRings(init.rings),
+        tracks: cleanStringList(init.tracks, 24),
         ready: true,
       };
       loadouts.set(p.id, l);
@@ -58,6 +83,9 @@ function createSpellbound(ctx: GameContext, settings: Record<string, unknown>): 
         wizardId: l.wizardId,
         starterId: l.starterId,
         secondary: l.secondary,
+        perks: l.perks,
+        rings: l.rings,
+        tracks: l.tracks,
         ready: l.ready,
       };
     });
@@ -67,6 +95,7 @@ function createSpellbound(ctx: GameContext, settings: Record<string, unknown>): 
       seed,
       yard,
       difficulty,
+      wave,
       hostId: host?.id ?? '',
       seats,
       result,
@@ -93,7 +122,16 @@ function createSpellbound(ctx: GameContext, settings: Record<string, unknown>): 
         if (typeof body.wizardId === 'string') l.wizardId = cleanId(body.wizardId, l.wizardId);
         if ('starterId' in body) l.starterId = typeof body.starterId === 'string' ? cleanId(body.starterId, '') || null : null;
         if ('secondary' in body) l.secondary = typeof body.secondary === 'string' ? cleanId(body.secondary, '') || null : null;
+        if ('perks' in body) l.perks = cleanStringList(body.perks);
+        if ('rings' in body) l.rings = cleanRings(body.rings);
+        if ('tracks' in body) l.tracks = cleanStringList(body.tracks, 24);
         if (typeof body.ready === 'boolean') l.ready = body.ready;
+        broadcast();
+        return ok();
+      }
+      if (action === 'SetWave') {
+        if (!player.isHost) return fail('Only the host can update wave progress.');
+        wave = Math.max(1, Math.min(999, Math.floor(Number(body.wave) || wave)));
         broadcast();
         return ok();
       }

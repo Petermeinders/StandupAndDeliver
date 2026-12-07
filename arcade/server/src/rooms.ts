@@ -143,6 +143,7 @@ export class RoomManager {
 
     const room: Room = { code, gameType, phase: 'Lobby', players: [], game: null, lastActivity: Date.now() };
     const host = this.newPlayer(playerId, name, socketId, true);
+    if (req.loadout && typeof req.loadout === 'object') host.joinLoadout = req.loadout;
     room.players.push(host);
     this.rooms.set(code, room);
     this.seat(room, host, socketId);

@@ -204,15 +204,31 @@ describe('over real sockets', () => {
 
   it('allows Spellbound players to drop in and drop out mid-run', async () => {
     const [host, late] = [await connect('sb-mid-host'), await connect('sb-mid-late')];
-    const { roomCode } = await call(host, 'room:enter', { name: 'SoloHost', gameType: 'spellbound' });
-    expect(await call(host, 'game:start', { settings: { seed: 777, yard: 'old', difficulty: 'normal' } })).toEqual({ ok: true });
-    await until(() => host.game?.phase === 'Playing' && host.game?.seats?.length === 1);
+    const { roomCode } = await call(host, 'room:enter', {
+      name: 'SoloHost',
+      gameType: 'spellbound',
+      loadout: { wizardId: 'cinder', perks: ['headstart'], tracks: ['cinder-heat'] },
+    });
+    expect(await call(host, 'game:start', { settings: { seed: 777, yard: 'old', difficulty: 'normal', wave: 4 } })).toEqual({ ok: true });
+    await until(() => host.game?.phase === 'Playing' && host.game?.seats?.length === 1 && host.game?.wave === 4);
 
-    // Latecomer joins while the run is already Playing with their chosen wizard right inside room:enter
-    expect(await call(late, 'room:enter', { name: 'DropIn', gameType: 'spellbound', code: roomCode, loadout: { wizardId: 'frost' } })).toMatchObject({ ok: true, created: false });
-    await until(() => late.game?.phase === 'Playing' && late.game?.seed === 777 && host.game?.seats?.length === 2);
-    expect(host.game?.seats?.find((s: any) => s.name === 'DropIn')?.wizardId).toBe('frost');
-    expect(late.game?.seats?.find((s: any) => s.name === 'DropIn')?.wizardId).toBe('frost');
+    // Latecomer joins while the run is already Playing with their chosen wizard & build right inside room:enter
+    expect(await call(late, 'room:enter', {
+      name: 'DropIn',
+      gameType: 'spellbound',
+      code: roomCode,
+      loadout: { wizardId: 'frost', perks: ['luckyring'], rings: [{ uid: 'r1' }] },
+    })).toMatchObject({ ok: true, created: false });
+    await until(() => late.game?.phase === 'Playing' && late.game?.seed === 777 && late.game?.wave === 4 && host.game?.seats?.length === 2);
+    expect(late.game?.seats?.find((s: any) => s.name === 'SoloHost')).toMatchObject({
+      wizardId: 'cinder',
+      perks: ['headstart'],
+      tracks: ['cinder-heat'],
+    });
+    expect(host.game?.seats?.find((s: any) => s.name === 'DropIn')).toMatchObject({
+      wizardId: 'frost',
+      perks: ['luckyring'],
+    });
     expect(await call(late, 'game:action', { action: 'SetLoadout', payload: { wizardId: 'ember' } })).toEqual({ ok: true });
     await until(() => host.game?.seats?.find((s: any) => s.name === 'DropIn')?.wizardId === 'ember');
 
