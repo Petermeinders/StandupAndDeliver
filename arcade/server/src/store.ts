@@ -1,7 +1,7 @@
 import { appendFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
-const DATA_DIR = process.env.DATA_DIR ?? path.resolve('data');
+export const DATA_DIR = process.env.DATA_DIR ?? path.resolve('data');
 const ACTIVE_WINDOW_MS = 30 * 60_000;
 
 /** name → last time we saw them do something. Enough for the "players online" stat. */
